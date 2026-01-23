@@ -13,6 +13,10 @@ function cn(...inputs) {
 const App = () => {
     const [debugLogs, setDebugLogs] = useState([]);
 
+    // Cache for tracking price levels to filter noise
+    // Key: `${token}_${side}_${price}` -> Value: quantity
+    const priceLevels = React.useRef({});
+
     const addDebug = useCallback((msg) => {
         setDebugLogs(prev => [msg, ...prev].slice(0, 8));
     }, []);
@@ -43,8 +47,13 @@ const App = () => {
         const strikeVal = Number(config.strike).toFixed(5);
 
         const findMatch = (type) => {
+            // Map UI Index to Data Symbol
+            let searchIndex = config.index;
+            if (config.index === 'SENSEX') searchIndex = 'BSX';
+            // BANKEX -> BKX if added later
+
             const matches = contractsData.filter(c =>
-                c.s === config.index &&
+                c.s === searchIndex &&
                 Number(c.st).toFixed(5) === strikeVal &&
                 c.p === type
             );
@@ -94,8 +103,12 @@ const App = () => {
     // Available expiries for the current strike
     const availableExpiries = useMemo(() => {
         const strikeVal = Number(config.strike).toFixed(5);
+
+        let searchIndex = config.index;
+        if (config.index === 'SENSEX') searchIndex = 'BSX';
+
         const filtered = contractsData.filter(c =>
-            c.s === config.index &&
+            c.s === searchIndex &&
             Number(c.st).toFixed(5) === strikeVal &&
             (config.type === 'Both' ? (c.p === 'CE' || c.p === 'PE') : c.p === config.type)
         );
@@ -156,33 +169,47 @@ const App = () => {
 
             sides.forEach(side => {
                 const depths = depth.depths || [];
-                const matchingDepth = depths.find(d => {
+
+                // Use filter instead of find to catch ALL qualifying levels (e.g., both 4.95 and 4.85)
+                const qualifyingDepths = depths.filter(d => {
                     const qty = side === 'bid' ? d.BQ : d.SQ;
                     return qty >= config.quantity;
                 });
 
-                if (matchingDepth) {
+                qualifyingDepths.forEach(matchingDepth => {
                     const observedQty = side === 'bid' ? matchingDepth.BQ : matchingDepth.SQ;
                     const price = side === 'bid' ? matchingDepth.BP : matchingDepth.SP;
 
-                    // Deduce type (CE/PE) from depth if possible, or just use config
-                    // For "Both" we need to know which token this is
-                    let currentType = config.type;
-                    if (config.type === 'Both') {
-                        // Very basic check: first token in "Both" is CE, second is PE
-                        currentType = (tkn === tokens[0]) ? 'CE' : 'PE';
-                    }
+                    // Smart Filtering Logic: HIGH WATER MARK Strategy
+                    // Use fixed precision (5 decimals) for price key to avoid floating point mismatches
+                    const priceKey = Number(price).toFixed(5);
+                    const levelKey = `${tkn}_${side}_${priceKey}`;
+                    const maxQty = priceLevels.current[levelKey] || 0;
 
-                    triggerNotification({
-                        index: config.index,
-                        strike: config.strike,
-                        type: currentType,
-                        side: side,
-                        observedQty,
-                        price,
-                        time: new Date().toLocaleTimeString()
-                    });
-                }
+                    // Only trigger if we break the previous High Water Mark for this level
+                    if (observedQty > maxQty) {
+                        // Update the High Water Mark
+                        priceLevels.current[levelKey] = observedQty;
+
+                        // Deduce type (CE/PE) from depth if possible, or just use config
+                        // For "Both" we need to know which token this is
+                        let currentType = config.type;
+                        if (config.type === 'Both') {
+                            // Very basic check: first token in "Both" is CE, second is PE
+                            currentType = (tkn === tokens[0]) ? 'CE' : 'PE';
+                        }
+
+                        triggerNotification({
+                            index: config.index,
+                            strike: config.strike,
+                            type: currentType,
+                            side: side,
+                            observedQty,
+                            price,
+                            time: new Date().toLocaleTimeString()
+                        });
+                    }
+                });
             });
         });
     }, [depthData, config, monitoredTkn]);
@@ -480,7 +507,7 @@ const App = () => {
                                                 </span>
                                             </td>
                                             <td className="py-3 px-2 text-right font-bold text-yellow-400">{log.observedQty}</td>
-                                            <td className="py-3 px-2 text-right font-mono">{log.price}</td>
+                                            <td className="py-3 px-2 text-right font-mono">{Number(log.price).toFixed(5)}</td>
                                             <td className="py-3 px-2 text-right text-white/40">{log.time}</td>
                                         </motion.tr>
                                     ))}
@@ -496,8 +523,8 @@ const App = () => {
                 </div>
             </div>
 
-            {/* Notifications Container */}
-            <div className="fixed bottom-8 right-8 space-y-4 w-96 z-50">
+            {/* Notifications Container - Top Right & Campact */}
+            <div className="fixed top-4 right-4 space-y-2 w-80 z-50">
                 <AnimatePresence>
                     {activeNotifications.map((n) => (
                         <motion.div
@@ -505,21 +532,26 @@ const App = () => {
                             initial={{ x: 100, opacity: 0, scale: 0.9 }}
                             animate={{ x: 0, opacity: 1, scale: 1 }}
                             exit={{ x: 100, opacity: 0, scale: 0.9 }}
-                            className="glass p-5 rounded-2xl border border-yellow-400/30 shadow-[0_0_50px_-12px_rgba(234,179,8,0.3)] relative overflow-hidden"
+                            className="glass p-3 rounded-xl border border-yellow-400/30 shadow-[0_0_30px_-10px_rgba(234,179,8,0.3)] relative overflow-hidden"
                         >
-                            <div className="flex items-start gap-4">
-                                <div className="bg-yellow-400/20 p-2.5 rounded-xl">
-                                    <AlertTriangle className="text-yellow-400" size={24} />
+                            <div className="flex items-start gap-3">
+                                <div className="bg-yellow-400/20 p-2 rounded-lg">
+                                    <AlertTriangle className="text-yellow-400" size={18} />
                                 </div>
-                                <div className="flex-1">
-                                    <h4 className="font-bold text-yellow-400 text-lg">Large Quantity Detected!</h4>
-                                    <div className="text-sm mt-1.5 grid grid-cols-2 gap-y-1">
-                                        <span className="text-white/40 uppercase text-[10px]">Symbol</span>
-                                        <span className="font-bold text-right">{n.index} {n.strike} {n.type}</span>
-                                        <span className="text-white/40 uppercase text-[10px]">Side</span>
+                                <div className="flex-1 min-w-0">
+                                    <h4 className="font-bold text-yellow-400 text-sm leading-tight">Big Order Detected!</h4>
+                                    <div className="text-xs mt-1 grid grid-cols-2 gap-x-2 gap-y-0.5">
+                                        <span className="text-white/40 uppercase text-[9px]">Symbol</span>
+                                        <span className="font-bold text-right truncate">{n.index} {n.strike} {n.type}</span>
+
+                                        <span className="text-white/40 uppercase text-[9px]">Price</span>
+                                        <span className="font-mono font-bold text-right text-white">{Number(n.price).toFixed(5)}</span>
+
+                                        <span className="text-white/40 uppercase text-[9px]">Side</span>
                                         <span className={cn("font-bold text-right capitalize", n.side === 'bid' ? 'text-success' : 'text-danger')}>{n.side}</span>
-                                        <span className="text-white/40 uppercase text-[10px]">Quantity</span>
-                                        <span className="font-bold text-right text-yellow-400 text-base">{n.observedQty}</span>
+
+                                        <span className="text-white/40 uppercase text-[9px]">Qty</span>
+                                        <span className="font-bold text-right text-yellow-400">{n.observedQty}</span>
                                     </div>
                                 </div>
                             </div>
@@ -527,7 +559,7 @@ const App = () => {
                                 initial={{ width: "100%" }}
                                 animate={{ width: "0%" }}
                                 transition={{ duration: 5, ease: "linear" }}
-                                className="absolute bottom-0 left-0 h-1 bg-yellow-400/50"
+                                className="absolute bottom-0 left-0 h-0.5 bg-yellow-400/50"
                             />
                         </motion.div>
                     ))}
