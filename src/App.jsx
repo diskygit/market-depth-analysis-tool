@@ -15,14 +15,43 @@ const App = () => {
     const [debugLogs, setDebugLogs] = useState([]);
 
     // Monitors Management
-    const [monitors, setMonitors] = useState([{ id: 0 }]);
-    const [activeMonitorId, setActiveMonitorId] = useState(0);
+    const [monitors, setMonitors] = useState(() => {
+        const saved = localStorage.getItem('mt_monitors_list');
+        return saved ? JSON.parse(saved) : [{ id: 0 }];
+    });
+    const [activeMonitorId, setActiveMonitorId] = useState(() => {
+        const saved = localStorage.getItem('mt_active_id');
+        return saved ? JSON.parse(saved) : 0;
+    });
+    const [isWsEnabled, setIsWsEnabled] = useState(() => {
+        const saved = localStorage.getItem('mt_ws_enabled');
+        return saved !== null ? JSON.parse(saved) : true;
+    });
 
     // Visibility Settings per Monitor
     // Key: monitorId => { config, ceDepth, peDepth, logs }
-    const [monitorSettings, setMonitorSettings] = useState({
-        0: { config: true, ceDepth: true, peDepth: true, logs: true }
+    const [monitorSettings, setMonitorSettings] = useState(() => {
+        const saved = localStorage.getItem('mt_monitor_settings');
+        return saved ? JSON.parse(saved) : {
+            0: { config: true, ceDepth: true, peDepth: true, logs: true }
+        };
     });
+
+    useEffect(() => {
+        localStorage.setItem('mt_monitors_list', JSON.stringify(monitors));
+    }, [monitors]);
+
+    useEffect(() => {
+        localStorage.setItem('mt_active_id', JSON.stringify(activeMonitorId));
+    }, [activeMonitorId]);
+
+    useEffect(() => {
+        localStorage.setItem('mt_ws_enabled', JSON.stringify(isWsEnabled));
+    }, [isWsEnabled]);
+
+    useEffect(() => {
+        localStorage.setItem('mt_monitor_settings', JSON.stringify(monitorSettings));
+    }, [monitorSettings]);
 
     const [activeNotifications, setActiveNotifications] = useState([]);
 
@@ -35,7 +64,7 @@ const App = () => {
         if (type !== 'Info') addDebug(`Server: ${type} received`);
     }, [addDebug]);
 
-    const { status, depthData, subscribe } = useMarketData(true, handleRawMessage);
+    const { status, depthData, subscribe } = useMarketData(isWsEnabled, handleRawMessage);
 
     // --- Global Notification Logic ---
     const addGlobalNotification = useCallback((details) => {
@@ -83,32 +112,7 @@ const App = () => {
 
     return (
         <div className="min-h-screen bg-[#050505] text-white flex h-screen overflow-hidden font-sans selection:bg-blue-500/30">
-            {/* --- Global Notifications --- */}
-            <div className="fixed top-4 right-4 space-y-2 w-80 z-[9999] pointer-events-none">
-                <AnimatePresence>
-                    {activeNotifications.map((n) => (
-                        <motion.div
-                            key={n.id}
-                            initial={{ x: 100, opacity: 0 }}
-                            animate={{ x: 0, opacity: 1 }}
-                            exit={{ x: 100, opacity: 0 }}
-                            className="bg-[#0f1115]/90 backdrop-blur-md p-3 rounded-lg border border-yellow-400/30 shadow-lg pointer-events-auto"
-                        >
-                            <div className="flex gap-3">
-                                <div className="mt-1 w-2 h-2 rounded-full bg-yellow-400 animate-ping" />
-                                <div className="flex-1 text-xs">
-                                    <h4 className="font-bold text-yellow-400 mb-1">Big Order Detected!</h4>
-                                    <div className="grid grid-cols-2 gap-1 text-[10px]">
-                                        <span className="text-white/40">Sym</span> <span className="text-right font-bold">{n.index} {n.strike}</span>
-                                        <span className="text-white/40">Prc</span> <span className="text-right font-mono">{Number(n.price).toFixed(5)}</span>
-                                        <span className="text-white/40">Qty</span> <span className="text-right text-yellow-400 font-bold">{n.observedQty}</span>
-                                    </div>
-                                </div>
-                            </div>
-                        </motion.div>
-                    ))}
-                </AnimatePresence>
-            </div>
+
 
             {/* --- SIDEBAR --- */}
             <aside className="w-56 bg-[#0a0a0e] border-r border-white/5 flex flex-col flex-shrink-0">
@@ -117,14 +121,29 @@ const App = () => {
                     <h1 className="text-lg font-bold bg-gradient-to-r from-blue-400 to-emerald-400 bg-clip-text text-transparent flex items-center gap-2">
                         <LayoutGrid size={18} /> MT Monitor
                     </h1>
-                    <div className="mt-1 flex items-center gap-1.5 text-[10px] text-white/40">
-                        <div className={cn("w-1.5 h-1.5 rounded-full", status === 'connected' ? 'bg-success animate-pulse' : 'bg-danger')} />
-                        <span>{status.toUpperCase()}</span>
+                    <div className="mt-1 flex items-center justify-between">
+                        <div className="flex items-center gap-1.5 text-[10px] text-white/40">
+                            <div className={cn("w-1.5 h-1.5 rounded-full",
+                                status === 'connected' ? 'bg-success animate-pulse' :
+                                    status === 'connecting' ? 'bg-yellow-400 animate-pulse' : 'bg-danger')} />
+                            <span>{status.toUpperCase()}</span>
+                        </div>
+                        <button
+                            onClick={() => setIsWsEnabled(!isWsEnabled)}
+                            className={cn(
+                                "text-[9px] px-2 py-0.5 rounded-full border transition-all font-bold uppercase tracking-wider",
+                                isWsEnabled
+                                    ? "bg-red-500/10 text-red-400 border-red-500/20 hover:bg-red-500/20"
+                                    : "bg-emerald-500/10 text-emerald-400 border-emerald-500/20 hover:bg-emerald-500/20"
+                            )}
+                        >
+                            {isWsEnabled ? "Disconnect" : "Connect"}
+                        </button>
                     </div>
                 </div>
 
                 {/* Section 1: Watchlist */}
-                <div className="p-3 overflow-y-auto flex-1 border-b border-white/5">
+                <div className="p-3 overflow-y-auto max-h-[30vh] border-b border-white/5">
                     <p className="text-[10px] uppercase text-white/20 font-bold tracking-wider mb-2 px-1">Watchlist</p>
                     <div className="space-y-1">
                         {monitors.map((m, idx) => (
@@ -154,7 +173,68 @@ const App = () => {
                     </div>
                 </div>
 
-                {/* Section 2: Elements (Visibility Control) */}
+                {/* Section 2: Recent Alerts Box */}
+                <div className="flex-1 min-h-0 flex flex-col border-b border-white/5 bg-black/40">
+                    <div className="p-3 border-b border-white/5 flex items-center justify-between">
+                        <p className="text-[10px] uppercase text-yellow-400/60 font-bold tracking-wider px-1">Recent Alerts</p>
+                        <span className="text-[8px] text-white/20 font-mono tracking-tighter">LIVE</span>
+                    </div>
+                    <div className="flex-1 overflow-y-auto p-2 space-y-2 scrollbar-none">
+                        <AnimatePresence initial={false}>
+                            {activeNotifications.map((n) => (
+                                <motion.div
+                                    key={n.id}
+                                    initial={{ x: -20, opacity: 0 }}
+                                    animate={{ x: 0, opacity: 1 }}
+                                    exit={{ x: -20, opacity: 0 }}
+                                    className={cn(
+                                        "bg-white/[0.03] backdrop-blur-md p-2 rounded border shadow-lg relative overflow-hidden",
+                                        n.type === 'CE' ? "border-emerald-500/30" : "border-purple-500/30"
+                                    )}
+                                >
+                                    {/* Accent Glow */}
+                                    <div className={cn("absolute inset-0 opacity-10",
+                                        n.type === 'CE' ? "bg-emerald-500" : "bg-purple-500")}
+                                    />
+
+                                    <div className="flex gap-2 relative z-10">
+                                        <div className={cn("mt-1 w-1.5 h-1.5 rounded-full flex-shrink-0 animate-pulse",
+                                            n.type === 'CE' ? "bg-emerald-400" : "bg-purple-400")}
+                                        />
+                                        <div className="flex-1 min-w-0">
+                                            <div className="flex justify-between items-start mb-0.5">
+                                                <h4 className={cn("font-bold text-[9px] uppercase tracking-tight",
+                                                    n.type === 'CE' ? "text-emerald-400" : "text-purple-400")}>
+                                                    Big Order
+                                                </h4>
+                                                <span className="text-[8px] text-white/30 font-mono">{n.time}</span>
+                                            </div>
+                                            <div className="grid grid-cols-2 gap-x-2 gap-y-0.5 text-[9px]">
+                                                <span className="text-white/40">Sym</span>
+                                                <span className={cn("text-right font-bold truncate",
+                                                    n.type === 'CE' ? "text-emerald-400" : "text-purple-400")}>
+                                                    {n.strike} {n.type}
+                                                </span>
+                                                <span className="text-white/40">Prc</span>
+                                                <span className="text-right font-mono text-white/60">{Number(n.price).toFixed(2)}</span>
+                                                <span className="text-white/40">Qty</span>
+                                                <span className="text-right text-yellow-500 font-bold">{n.observedQty}</span>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </motion.div>
+                            ))}
+                        </AnimatePresence>
+                        {activeNotifications.length === 0 && (
+                            <div className="h-full flex flex-col items-center justify-center opacity-10 py-8">
+                                <Database size={24} />
+                                <span className="text-[9px] mt-2">No active alerts</span>
+                            </div>
+                        )}
+                    </div>
+                </div>
+
+                {/* Section 3: Elements (Visibility Control) */}
                 <div className="p-3 bg-black/20">
                     <p className="text-[10px] uppercase text-white/20 font-bold tracking-wider mb-2 px-1">Elements</p>
                     <div className="space-y-1">
@@ -185,6 +265,7 @@ const App = () => {
                         id={m.id}
                         isActive={activeMonitorId === m.id}
                         depthData={depthData}
+                        status={status}
                         subscribe={subscribe}
                         addGlobalNotification={addGlobalNotification}
                         visibleElements={monitorSettings[m.id]}
